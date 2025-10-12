@@ -1,0 +1,91 @@
+-- Core Library and Setup
+-- Library Imports
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/bottomnoah/UI/refs/heads/main/cola.lua"))()
+local drawhelper = loadstring(game:HttpGet("https://raw.githubusercontent.com/bottomnoah/UI/refs/heads/main/drawing"))()
+local localplayer = game:GetService("Players").LocalPlayer
+local Wait = Library.subs.Wait
+
+if not getgc or not rawget then
+   localplayer:Kick("[dsc.gg/kaotiksoftworks]\nExecutor must support getgc and rawget to run this script. Try Using Swift.")
+end
+
+-- Services
+local RunService = game:GetService("RunService")
+local Teams = game:GetService("Teams")
+local Players = game:GetService("Players")
+local Camera = workspace.CurrentCamera
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Lighting = cloneref(game:GetService("Lighting"))
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+-- Module Cache
+getgenv().moduleCache = getgenv().moduleCache or {}
+if next(getgenv().moduleCache) == nil then
+    for _, v in getgc(true) do
+        if type(v) == "table" and rawget(v, "ScreenCull") and rawget(v, "NetworkClient") then
+            getgenv().moduleCache = v
+            break
+        end
+    end
+end
+
+if not getgenv().moduleCache then
+    localplayer:Kick('[dsc.gg/kaotiksoftworks]\nModules Not found. Do you have FFlagDebugRunParallelLuaOnMainThread set to True?')
+end
+
+local modules = {}
+for name, data in getgenv().moduleCache do modules[name] = data.module end
+
+-- Expose modules globally
+getgenv().modules = modules
+getgenv().Library = Library
+getgenv().drawhelper = drawhelper
+getgenv().Services = {
+    RunService = RunService,
+    Teams = Teams,
+    Players = Players,
+    Camera = Camera,
+    UserInputService = UserInputService,
+    TweenService = TweenService,
+    Lighting = Lighting,
+    ReplicatedStorage = ReplicatedStorage
+}
+
+-- Network Connections
+local networkConnections
+for _, v in getgc(true) do
+    if type(v) == "table" and rawget(v, "died") and rawget(v, "smallaward") then
+        networkConnections = v
+        break
+    end
+end
+getgenv().networkConnections = networkConnections
+
+-- Suppress console spam
+getfenv(modules.CameraInterface.setCameraType).print = function() end
+getfenv(modules.CameraInterface.setCameraType).warn = function() end
+
+-- Initialize global state
+getgenv().State = getgenv().State or {
+    IsRightClickHeld = false,
+    TargetPart = nil,
+    OriginalProperties = {},
+    CachedProperties = {},
+    PlayersToDraw = {},
+    Highlights = {},
+    Storage = {ESPCache = {}},
+    MousePreload = {Active = false, LastTime = 0, Interval = 5, Connection = nil},
+    CrosshairUpdate = nil,
+    ThirdPersonConnection = nil,
+    ViewmodelProperties = {},
+    AntiAimConnection = nil,
+    SnaplineUpdate = nil
+}
+
+return {
+    Library = Library,
+    modules = modules,
+    Services = Services,
+    networkConnections = networkConnections
+}

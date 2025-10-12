@@ -1,0 +1,149 @@
+-- Utilities and Helpers
+local Settings = getgenv().Settings
+local Services = getgenv().Services
+local Camera = Services.Camera
+local RunService = Services.RunService
+local weaponInterface = getgenv().modules.WeaponControllerInterface
+local physicsignore = {workspace.Terrain, workspace.Ignore, workspace.Players, Camera}
+
+local function setLine(line, visible, from, to, color, thickness, transparency)
+    line.Visible = visible
+    if visible then
+        line.From = from
+        line.To = to
+        line.Color = color
+        line.Thickness = thickness
+        line.Transparency = transparency
+    end
+end
+
+local function setDot(dot, visible, position, radius, color, transparency, filled)
+    dot.Visible = visible
+    if visible then
+        dot.Position = position
+        dot.Radius = radius
+        dot.Color = color
+        dot.Transparency = transparency
+        dot.Filled = filled
+    end
+end
+
+local function initializeCrosshair()
+    for _, d in Settings.Crosshair.Drawings do
+        d.Visible = false
+    end
+end
+
+local function updateCrosshair()
+    if not Settings.Crosshair.Enabled then return end
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    local size, gap, thickness, color, transparency = Settings.Crosshair.Size, Settings.Crosshair.Gap, Settings.Crosshair.Thickness, Settings.Crosshair.Color, Settings.Crosshair.Transparency
+    local lines = Settings.Crosshair.Drawings
+    if Settings.Crosshair.TStyle == "Default" then
+        setLine(lines.Line1, true, Vector2.new(center.X, center.Y - gap - size), Vector2.new(center.X, center.Y - gap), color, thickness, transparency)
+        setLine(lines.Line2, true, Vector2.new(center.X, center.Y + gap), Vector2.new(center.X, center.Y + gap + size), color, thickness, transparency)
+        setLine(lines.Line3, true, Vector2.new(center.X - gap - size, center.Y), Vector2.new(center.X - gap, center.Y), color, thickness, transparency)
+        setLine(lines.Line4, true, Vector2.new(center.X + gap, center.Y), Vector2.new(center.X + gap + size, center.Y), color, thickness, transparency)
+    else
+        setLine(lines.Line1, true, Vector2.new(center.X - size - gap, center.Y), Vector2.new(center.X + size + gap, center.Y), color, thickness, transparency)
+        setLine(lines.Line2, true, Vector2.new(center.X, center.Y - size - gap), Vector2.new(center.X, center.Y + size + gap), color, thickness, transparency)
+        lines.Line3.Visible = false
+        lines.Line4.Visible = false
+    end
+    setDot(lines.CenterDot, Settings.Crosshair.Dot, center, thickness, color, transparency, true)
+end
+
+local function toggleCrosshair(state)
+    if state then
+        getgenv().State.CrosshairUpdate = RunService.RenderStepped:Connect(updateCrosshair)
+    else
+        if getgenv().State.CrosshairUpdate then
+            getgenv().State.CrosshairUpdate:Disconnect()
+            getgenv().State.CrosshairUpdate = nil
+        end
+        for _, d in Settings.Crosshair.Drawings do
+            d.Visible = false
+        end
+    end
+end
+
+local function getBarrelLocation()
+    local controller = weaponInterface.getActiveWeaponController()
+    local weapon = controller and controller:getActiveWeapon()
+    return weapon and not weapon._aiming and weapon._barrelPart and Camera:WorldToViewportPoint(weapon._barrelPart.CFrame * Vector3.new(0, 0, 0))
+end
+
+local function updateFOVCirclePosition()
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    if Settings.FOV.Enabled then
+        if Settings.FOV.FollowGun then
+            local barrelPos = getBarrelLocation()
+            if barrelPos then
+                local pos, onScreen = barrelPos, true
+                if onScreen then
+                    if getgenv().State.IsRightClickHeld and math.abs(pos.X - center.X) <= 10 then
+                        Settings.FOV.Circle.Position = center
+                        Settings.FOV.OutlineCircle.Position = center
+                    else
+                        Settings.FOV.Circle.Position = Vector2.new(pos.X, pos.Y)
+                        Settings.FOV.OutlineCircle.Position = Vector2.new(pos.X, pos.Y)
+                    end
+                else
+                    Settings.FOV.Circle.Position = center
+                    Settings.FOV.OutlineCircle.Position = center
+                end
+            else
+                Settings.FOV.Circle.Position = center
+                Settings.FOV.OutlineCircle.Position = center
+            end
+        else
+            Settings.FOV.Circle.Position = center
+            Settings.FOV.OutlineCircle.Position = center
+        end
+    else
+        Settings.FOV.Circle.Position = center
+        Settings.FOV.OutlineCircle.Position = center
+    end
+end
+
+local function raycast(origin, direction, filterlist)
+    local params = RaycastParams.new()
+    params.IgnoreWater = true
+    params.FilterDescendantsInstances = filterlist or physicsignore
+    params.FilterType = Enum.RaycastFilterType.Blacklist
+    local result = workspace:Raycast(origin, direction, params)
+    return result and result.Instance, result and result.Position
+end
+
+getgenv().initializeCrosshair = initializeCrosshair
+getgenv().toggleCrosshair = toggleCrosshair
+getgenv().updateFOVCirclePosition = updateFOVCirclePosition
+getgenv().raycast = raycast
+
+-- Initialize FOV
+local fov = Settings.FOV
+fov.Circle.Visible = fov.Enabled
+fov.Circle.Filled = fov.Filled
+fov.Circle.Color = fov.Filled and fov.FillColor or fov.OutlineColor
+fov.Circle.Transparency = fov.Filled and fov.FillTransparency or fov.OutlineTransparency
+fov.Circle.Thickness = fov.Filled and 0 or 1
+fov.Circle.Radius = fov.Radius
+fov.Circle.Position = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+fov.OutlineCircle.Filled = false
+fov.OutlineCircle.Color = fov.OutlineColor
+fov.OutlineCircle.Transparency = fov.OutlineTransparency
+fov.OutlineCircle.Thickness = 1
+fov.OutlineCircle.Radius = fov.Radius
+fov.OutlineCircle.Position = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+fov.OutlineCircle.Visible = fov.Enabled
+
+initializeCrosshair()
+
+return {
+    setLine = setLine,
+    setDot = setDot,
+    initializeCrosshair = initializeCrosshair,
+    toggleCrosshair = toggleCrosshair,
+    updateFOVCirclePosition = updateFOVCirclePosition,
+    raycast = raycast
+}

@@ -1,0 +1,149 @@
+-- UI and Event Handling
+local Settings = getgenv().Settings
+local State = getgenv().State
+local Services = getgenv().Services
+local Library = getgenv().Library
+local modules = getgenv().modules
+local Camera = Services.Camera
+local RunService = Services.RunService
+
+local function refreshConfigList()
+    getgenv().Configs.Files = {}
+    if not isfolder(getgenv().Configs.Path) then makefolder(getgenv().Configs.Path) end
+    for _, file in pairs(listfiles(getgenv().Configs.Path)) do
+        local fileName = file:match("([^/\\]+)$")
+        if fileName and fileName:lower():match("%.json$") then
+            local configName = fileName:match("(.+)%.json$")
+            if configName then table.insert(getgenv().Configs.Files, configName) end
+        end
+    end
+    table.sort(getgenv().Configs.Files)
+    if ConfigListDropdown then
+        local listToUse = #getgenv().Configs.Files > 0 and getgenv().Configs.Files or {"None"}
+        pcall(function() ConfigListDropdown:Clear() end)
+        for _, config in ipairs(listToUse) do
+            pcall(function() ConfigListDropdown:Add(config) end)
+        end
+        if #getgenv().Configs.Files > 0 then
+            if table.find(getgenv().Configs.Files, getgenv().Configs.Current) then
+                pcall(function() ConfigListDropdown:Set(getgenv().Configs.Current) end)
+            else
+                pcall(function() ConfigListDropdown:Set(getgenv().Configs.Files[1]) end)
+            end
+        else
+            getgenv().Configs.Current = ""
+            pcall(function() ConfigListDropdown:Set("None") end)
+        end
+    end
+end
+
+local function loadConfig(name)
+    if not name or name == "" or name == "None" then
+        Library:Notify({Text = "Please select or enter a valid config name"})
+        return
+    end
+    if not isfolder(getgenv().Configs.Path) or not isfile(getgenv().Configs.Path .. name .. ".json") then
+        Library:Notify({Text = "Config not found: " .. name})
+        return
+    end
+    local configData = game:GetService("HttpService"):JSONDecode(readfile(getgenv().Configs.Path .. name .. ".json"))
+    local function applyConfig(t, config, prefix)
+        for k, v in pairs(config) do
+            local fullKey = prefix and prefix .. "." .. k or k
+            if type(v) == "table" and not (v.R and v.G and v.B) then
+                applyConfig(t[k] or {}, v, fullKey)
+            else
+                if t[k] and typeof(t[k]) == "NumberValue" then
+                    t[k].Value = v
+                elseif t[k] and typeof(t[k]) == "Color3" then
+                    t[k] = Color3.new(v.R, v.G, v.B)
+                elseif t[k] and typeof(t[k]) == "EnumItem" and t[k].EnumType == Enum.Material then
+                    t[k] = Enum.Material[v]
+                else
+                    t[k] = v
+                end
+            end
+        end
+    end
+    applyConfig(Settings, configData)
+    if configData["Aimbot.Enabled"] ~= nil then
+        Library.Flags["AimbotEnabled"] = configData["Aimbot.Enabled"]
+        if configData["Aimbot.Enabled"] then
+            getgenv().startMousePreload()
+            State.InputBeganConnection = Services.UserInputService.InputBegan:Connect(function(i)
+                if i.UserInputType == Enum.UserInputType.MouseButton2 then
+                    State.IsRightClickHeld = true
+                    State.TargetPart = getgenv().getClosestPlayer(nil, Settings.Aimbot.HitPart)
+                end
+            end)
+            State.InputEndedConnection = Services.UserInputService.InputEnded:Connect(function(i)
+                if i.UserInputType == Enum.UserInputType.MouseButton2 then
+                    State.IsRightClickHeld = false
+                    State.TargetPart = nil
+                end
+            end)
+            State.RenderSteppedConnection = RunService.RenderStepped:Connect(function()
+                if State.IsRightClickHeld and State.TargetPart then
+                    if Settings.Aimbot.WallCheck then
+                        if getgenv().isVisible(State.TargetPart, true) then
+                            getgenv().aimAt()
+                        end
+                    else
+                        getgenv().aimAt()
+                    end
+                end
+            end)
+        else
+            getgenv().stopMousePreload()
+            if State.InputBeganConnection then State.InputBeganConnection:Disconnect() end
+            if State.InputEndedConnection then State.InputEndedConnection:Disconnect() end
+            if State.RenderSteppedConnection then State.RenderSteppedConnection:Disconnect() end
+        end
+    end
+    if configData["Aimbot.Easing.Strength"] then
+        getgenv().updateSensitivity(configData["Aimbot.Easing.Strength"])
+    end
+    if configData["SilentAim.Enabled"] ~= nil then
+        Settings.SilentAim.Enabled = configData["SilentAim.Enabled"]
+        if configData["SilentAim.Enabled"] then
+            getgenv().initializeSilentAim()
+        else
+            getgenv().cleanupSilentAim()
+        end
+    end
+    if configData["Snapline.Enabled"] ~= nil then
+        Settings.Snapline.Enabled = configData["Snapline.Enabled"]
+        if configData["Snapline.Enabled"] then
+            State.SnaplineUpdate = RunService.RenderStepped:Connect(getgenv().updateSnapline)
+        else
+            if State.SnaplineUpdate then State.SnaplineUpdate:Disconnect() State.SnaplineUpdate = nil end
+            Settings.Snapline.Line.Visible = false
+        end
+    end
+    if configData["ESP.Enabled"] ~= nil then
+        Settings.ESP.Enabled = configData["ESP.Enabled"]
+        if configData["ESP.Enabled"] then
+            getgenv().initializeESP()
+            State.PlayerCacheUpdate = RunService.Heartbeat:Connect(getgenv().updatePlayerCache)
+            local last = tick()
+            local interval = 1 / 240
+            State.ESPLoop = RunService.Heartbeat:Connect(function()
+                local now = tick()
+                if now - last >= interval then
+                    getgenv().renderESP()
+                    last = now
+                end
+            end)
+        else
+            if State.PlayerCacheUpdate then State.PlayerCacheUpdate:Disconnect() State.PlayerCacheUpdate = nil end
+            if State.ESPLoop then State.ESPLoop:Disconnect() State.ESPLoop = nil end
+            for p in State.Storage.ESPCache do getgenv().uncacheObject(p) end
+            State.PlayersToDraw = {}
+            State.CachedProperties = {}
+        end
+    end
+    if configData["FOV.Enabled"] ~= nil then
+        Settings.FOV.Circle.Visible = configData["FOV.Enabled"]
+        Settings.FOV.OutlineCircle.Visible = configData["FOV.Enabled"]
+    end
+    if configData["FOV.Filled"] ~=

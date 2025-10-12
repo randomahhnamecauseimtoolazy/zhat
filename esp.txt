@@ -1,0 +1,378 @@
+-- ESP and Chams
+local Settings = getgenv().Settings
+local State = getgenv().State
+local Services = getgenv().Services
+local modules = getgenv().modules
+local RunService = Services.RunService
+local Camera = Services.Camera
+local drawhelper = getgenv().drawhelper
+
+local function cacheObject(object)
+    if not State.Storage.ESPCache[object] then
+        State.Storage.ESPCache[object] = {
+            BoxSquare = drawhelper.new("Square"),
+            BoxOutline = drawhelper.new("Square"),
+            TracerLine = drawhelper.new("Line"),
+            DistanceLabel = drawhelper.new("Text"),
+            NameLabel = drawhelper.new("Text"),
+            HeadDot = drawhelper.new("Circle"),
+            HealthBarBackground = drawhelper.new("Square"),
+            HealthBarForeground = drawhelper.new("Square"),
+            HealthBarOutline = drawhelper.new("Square")
+        }
+        for _, e in State.Storage.ESPCache[object] do
+            e.Visible = false
+        end
+    end
+end
+
+local function uncacheObject(object)
+    if State.Storage.ESPCache[object] then
+        for _, e in State.Storage.ESPCache[object] do
+            e:Remove()
+        end
+        State.Storage.ESPCache[object] = nil
+    end
+end
+
+local playerModelToReplication = {}
+
+local function updatePlayerModelCache()
+    playerModelToReplication = {}
+    modules.ReplicationInterface.operateOnAllEntries(function(player, entry)
+        local thirdPerson = entry:getThirdPersonObject()
+        if thirdPerson then
+            local characterModel = thirdPerson:getCharacterModel()
+            if characterModel then
+                playerModelToReplication[characterModel] = entry
+            end
+        end
+    end)
+end
+
+local function getPlayerHealth(playerModel)
+    if not playerModelToReplication[playerModel] then
+        updatePlayerModelCache()
+    end
+    local replicationEntry = playerModelToReplication[playerModel]
+    if replicationEntry then
+        return replicationEntry:getHealth(), 100
+    end
+    return 100, 100
+end
+
+local function isValidPlayer(player)
+    return player and player.Parent and player:IsDescendantOf(workspace.Players)
+end
+
+local function initializeESP()
+    for p in State.Storage.ESPCache do
+        uncacheObject(p)
+    end
+    State.PlayersToDraw = {}
+    State.CachedProperties = {}
+end
+
+local function cleanupStalePlayers()
+    for p in State.Storage.ESPCache do
+        if not isValidPlayer(p) then
+            uncacheObject(p)
+            State.CachedProperties[p] = nil
+        end
+    end
+end
+
+local function updatePlayerCache()
+    cleanupStalePlayers()
+    State.PlayersToDraw = {}
+    for _, p in getgenv().getPlayers() do
+        if isValidPlayer(p) and getgenv().isEnemy(p) then
+            local torso, head = getgenv().getBodyPart(p, "Torso"), getgenv().getBodyPart(p, "Head")
+            if torso and head then
+                local dist = (head.Position - Camera.CFrame.Position).Magnitude
+                if not Settings.ESP.MaxDistance.Enabled or dist <= Settings.ESP.MaxDistance.Value then
+                    cacheObject(p)
+                    table.insert(State.PlayersToDraw, p)
+                    local gui = head:FindFirstChildOfClass("BillboardGui")
+                    local label = gui and gui:FindFirstChildOfClass("TextLabel")
+                    if gui and label then
+                        State.CachedProperties[p] = {Name = label.Text}
+                    end
+                else
+                    uncacheObject(p)
+                    State.CachedProperties[p] = nil
+                end
+            else
+                uncacheObject(p)
+                State.CachedProperties[p] = nil
+            end
+        end
+    end
+end
+
+local lastCacheUpdate = 0
+local function ensureCacheIsUpdated()
+    local now = tick()
+    if now - lastCacheUpdate > 1 then
+        updatePlayerModelCache()
+        lastCacheUpdate = now
+    end
+end
+
+local function applyHighlight(p)
+    if State.Highlights[p] then return State.Highlights[p] end
+    local h = Instance.new("Highlight")
+    h.FillColor = Settings.Chams.Fill.Color
+    h.OutlineColor = Settings.Chams.Outline.Color
+    h.FillTransparency = Settings.Chams.Fill.Transparency
+    h.OutlineTransparency = Settings.Chams.Outline.Transparency
+    h.Adornee = p
+    h.Parent = game.CoreGui
+    State.Highlights[p] = h
+    return h
+end
+
+local function removeHighlight(p)
+    if State.Highlights[p] then
+        State.Highlights[p]:Destroy()
+        State.Highlights[p] = nil
+    end
+end
+
+local function updateChams()
+    if not Settings.Chams.Enabled then
+        for p in State.Highlights do
+            removeHighlight(p)
+        end
+        return
+    end
+    for _, p in getgenv().getPlayers() do
+        if isValidPlayer(p) then
+            local ally = getgenv().isAlly(p)
+            if ally and not Settings.Chams.Teammates then
+                removeHighlight(p)
+            else
+                local torso = getgenv().getBodyPart(p, "Torso")
+                if not torso then
+                    removeHighlight(p)
+                else
+                    local dist = (torso.Position - Camera.CFrame.Position).Magnitude
+                    if Settings.ESP.MaxDistance.Enabled and dist > Settings.ESP.MaxDistance.Value then
+                        removeHighlight(p)
+                    else
+                        local h = applyHighlight(p)
+                        local vis = function()
+                            for _, part in ipairs(getgenv().getBodyParts(p)) do
+                                if getgenv().isVisible(part, Settings.ESP.VisibilityCheck) then
+                                    return true
+                                end
+                            end
+                            return false
+                        end
+                        if Settings.ESP.VisibilityCheck and not vis() then
+                            h.FillColor = Color3.fromRGB(255, 0, 0)
+                            h.OutlineColor = Color3.fromRGB(255, 0, 0)
+                            h.FillTransparency = 0.5
+                            h.OutlineTransparency = 0.2
+                        else
+                            h.FillColor = Settings.Chams.Fill.Color
+                            h.OutlineColor = Settings.Chams.Outline.Color
+                            h.FillTransparency = Settings.Chams.Fill.Transparency
+                            h.OutlineTransparency = Settings.Chams.Outline.Transparency
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for p in State.Highlights do
+        if not isValidPlayer(p) then
+            removeHighlight(p)
+        end
+    end
+end
+
+local function setESPHealthBar(cache, visible, health, maxHealth, position, width, height, foregroundColor, backgroundColor)
+    if not cache.HealthBarBackground then
+        cache.HealthBarBackground = drawhelper.new("Square")
+        cache.HealthBarForeground = drawhelper.new("Square")
+        cache.HealthBarOutline = drawhelper.new("Square")
+    end
+    cache.HealthBarBackground.Visible = visible
+    cache.HealthBarForeground.Visible = visible
+    cache.HealthBarOutline.Visible = visible
+    if visible then
+        local healthPercent = math.max(0, math.min(1, health / maxHealth))
+        local actualHeight = height * healthPercent
+        cache.HealthBarOutline.Position = Vector2.new(position.X - 1, position.Y - 1)
+        cache.HealthBarOutline.Size = Vector2.new(width + 2, height + 2)
+        cache.HealthBarOutline.Color = Settings.ESP.Features.HealthBar.OutlineColor
+        cache.HealthBarOutline.Filled = false
+        cache.HealthBarOutline.Transparency = 0.7
+        cache.HealthBarOutline.ZIndex = 0
+        cache.HealthBarBackground.Position = position
+        cache.HealthBarBackground.Size = Vector2.new(width, height)
+        cache.HealthBarBackground.Color = backgroundColor
+        cache.HealthBarBackground.Filled = true
+        cache.HealthBarBackground.Transparency = 0.85
+        cache.HealthBarBackground.ZIndex = 1
+        cache.HealthBarForeground.Position = Vector2.new(position.X, position.Y + (height - actualHeight))
+        cache.HealthBarForeground.Size = Vector2.new(width, actualHeight)
+        cache.HealthBarForeground.Color = foregroundColor
+        cache.HealthBarForeground.Filled = true
+        cache.HealthBarForeground.Transparency = 1
+        cache.HealthBarForeground.ZIndex = 2
+    end
+end
+
+local function setESPBox(cache, visible, color, position, size)
+    cache.BoxSquare.Visible = visible
+    if visible then
+        cache.BoxSquare.Color = color
+        cache.BoxSquare.Position = position
+        cache.BoxSquare.Size = size
+        cache.BoxOutline.Position = Vector2.new(position.X - 1, position.Y - 1)
+        cache.BoxOutline.Size = Vector2.new(size.X + 2, size.Y + 2)
+        cache.BoxOutline.Visible = true
+    else
+        cache.BoxOutline.Visible = false
+    end
+end
+
+local function setESPTracer(cache, visible, color, from, to)
+    cache.TracerLine.Visible = visible
+    if visible then
+        cache.TracerLine.Color = color
+        cache.TracerLine.From = from
+        cache.TracerLine.To = to
+    end
+end
+
+local function setESPText(label, visible, text, color, size, position, center, outline)
+    label.Visible = visible
+    if visible then
+        label.Text = text
+        label.Color = color
+        label.Size = size
+        label.Position = position
+        label.Center = center
+        label.Outline = outline
+    end
+end
+
+local function setESPHeadDot(cache, visible, color, radius, position)
+    cache.HeadDot.Visible = visible
+    if visible then
+        cache.HeadDot.Color = color
+        cache.HeadDot.Radius = radius
+        cache.HeadDot.Position = position
+    end
+end
+
+local function renderESP()
+    ensureCacheIsUpdated()
+    local camPos = Camera.CFrame.Position
+    local viewSize = Camera.ViewportSize
+    local center = Vector2.new(viewSize.X / 2, viewSize.Y)
+    local fovRad = Settings.FOV.OutlineCircle.Radius
+    for _, p in State.PlayersToDraw do
+        if not isValidPlayer(p) then
+            uncacheObject(p)
+            State.CachedProperties[p] = nil
+            playerModelToReplication[p] = nil
+        else
+            local cache = State.Storage.ESPCache[p] or (cacheObject(p) and State.Storage.ESPCache[p])
+            local torso, head = getgenv().getBodyPart(p, "Torso"), getgenv().getBodyPart(p, "Head")
+            if not torso or not head then
+                for _, e in cache do e.Visible = false end
+            else
+                local torsoPos, torsoOn = Camera:WorldToViewportPoint(torso.Position)
+                local headPos, headOn = Camera:WorldToViewportPoint(head.Position)
+                if not torsoOn then
+                    for _, e in cache do e.Visible = false end
+                else
+                    local distCam = (torso.Position - camPos).Magnitude
+                    local screenPos = Vector2.new(torsoPos.X, torsoPos.Y)
+                    local distCenter = (screenPos - center).Magnitude
+                    if Settings.ESP.UseFOV and distCenter > fovRad then
+                        for _, e in cache do e.Visible = false end
+                    else
+                        local scale = 1000 / distCam * 80 / Camera.FieldOfView
+                        local boxW, boxH = math.floor(3 * scale), math.floor(4 * scale)
+                        local boxPos = Vector2.new(torsoPos.X - boxW / 2, torsoPos.Y - boxH / 2)
+                        local vis = getgenv().isVisible(head, Settings.ESP.VisibilityCheck)
+                        local boxCol = vis and Settings.ESP.Features.Box.Color or Color3.fromRGB(255, 0, 0)
+                        cache.BoxSquare.Visible = Settings.ESP.Features.Box.Enabled
+                        if Settings.ESP.Features.Box.Enabled then
+                            cache.BoxSquare.Color = boxCol
+                            cache.BoxSquare.Position = boxPos
+                            cache.BoxSquare.Size = Vector2.new(boxW, boxH)
+                            cache.BoxOutline.Position = Vector2.new(boxPos.X - 1, boxPos.Y - 1)
+                            cache.BoxOutline.Size = Vector2.new(boxW + 2, boxH + 2)
+                        end
+                        cache.TracerLine.Visible = Settings.ESP.Features.Tracer.Enabled
+                        if Settings.ESP.Features.Tracer.Enabled then
+                            cache.TracerLine.Color = vis and Settings.ESP.Features.Tracer.Color or Color3.fromRGB(255, 0, 0)
+                            cache.TracerLine.From = Vector2.new(viewSize.X / 2, viewSize.Y)
+                            cache.TracerLine.To = screenPos
+                        end
+                        cache.NameLabel.Visible = Settings.ESP.Features.Name.Enabled and State.CachedProperties[p]
+                        if Settings.ESP.Features.Name.Enabled and State.CachedProperties[p] then
+                            cache.NameLabel.Text = State.CachedProperties[p].Name
+                            cache.NameLabel.Color = Settings.ESP.Features.Name.Color
+                            cache.NameLabel.Size = math.max(12, math.min(16, scale * 2.5))
+                            cache.NameLabel.Center = true
+                            cache.NameLabel.Position = Vector2.new(boxPos.X + (boxW / 2), boxPos.Y - 15)
+                            cache.NameLabel.Outline = true
+                        end
+                        cache.DistanceLabel.Visible = Settings.ESP.Features.DistanceText.Enabled
+                        if Settings.ESP.Features.DistanceText.Enabled then
+                            cache.DistanceLabel.Text = tostring(math.floor(distCam + 0.5)) .. " studs"
+                            cache.DistanceLabel.Color = Settings.ESP.Features.DistanceText.Color
+                            cache.DistanceLabel.Size = math.max(12, math.min(16, scale * 2.5))
+                            cache.DistanceLabel.Center = true
+                            cache.DistanceLabel.Position = Vector2.new(boxPos.X + (boxW / 2), boxPos.Y + boxH + 5)
+                            cache.DistanceLabel.Outline = true
+                        end
+                        cache.HeadDot.Visible = Settings.ESP.Features.HeadDot.Enabled and headOn
+                        if Settings.ESP.Features.HeadDot.Enabled and headOn then
+                            cache.HeadDot.Color = vis and Settings.ESP.Features.HeadDot.Color or Color3.fromRGB(255, 0, 0)
+                            cache.HeadDot.Radius = math.max(3, math.min(5, scale * 0.5))
+                            cache.HeadDot.Position = Vector2.new(headPos.X, headPos.Y)
+                        end
+                        if Settings.ESP.Features.HealthBar.Enabled then
+                            local health, maxHealth = getPlayerHealth(p)
+                            setESPHealthBar(
+                                cache,
+                                true,
+                                health,
+                                maxHealth,
+                                Vector2.new(boxPos.X - 7, boxPos.Y),
+                                Settings.ESP.Features.HealthBar.Width,
+                                Settings.ESP.Features.HealthBar.Height,
+                                Settings.ESP.Features.HealthBar.Color,
+                                Settings.ESP.Features.HealthBar.BackgroundColor
+                            )
+                        else
+                            cache.HealthBarBackground.Visible = false
+                            cache.HealthBarForeground.Visible = false
+                            cache.HealthBarOutline.Visible = false
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+getgenv().initializeESP = initializeESP
+getgenv().updateChams = updateChams
+getgenv().renderESP = renderESP
+getgenv().updatePlayerCache = updatePlayerCache
+
+return {
+    initializeESP = initializeESP,
+    updateChams = updateChams,
+    renderESP = renderESP,
+    updatePlayerCache = updatePlayerCache
+}

@@ -1,0 +1,138 @@
+-- ViewModel and Lighting
+local Settings = getgenv().Settings
+local State = getgenv().State
+local Services = getgenv().Services
+local modules = getgenv().modules
+local RunService = Services.RunService
+local Lighting = Services.Lighting
+
+local OriginalLightingProperties = {
+    Ambient = Lighting.Ambient,
+    OutdoorAmbient = Lighting.OutdoorAmbient,
+    ClockTime = Lighting.ClockTime
+}
+
+local function storeViewmodelProperties()
+    for _, model in workspace.Camera:GetChildren() do
+        if model:IsA("Model") and not model.Name:lower():find("arm") then
+            for _, part in model:GetDescendants() do
+                if part:IsA("BasePart") or part:IsA("MeshPart") then
+                    if not State.ViewmodelProperties[part] then
+                        State.ViewmodelProperties[part] = {Transparency = part.Transparency, Textures = {}}
+                        for _, texture in part:GetChildren() do
+                            if texture:IsA("Texture") or texture:IsA("Decal") or texture.Name == "TextureId" then
+                                table.insert(State.ViewmodelProperties[part].Textures, texture)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function updateViewModelChams()
+    storeViewmodelProperties()
+    for _, model in workspace.Camera:GetChildren() do
+        if model:IsA("Model") then
+            local isArm = model.Name:lower():find("arm")
+            for _, part in model:GetDescendants() do
+                if part:IsA("BasePart") or part:IsA("MeshPart") then
+                    if isArm and Settings.ViewModelChams.Arms.Enabled then
+                        part.BrickColor = BrickColor.new(Settings.ViewModelChams.Arms.Color)
+                        part.Material = Settings.ViewModelChams.Arms.Material
+                        part.Transparency = Settings.ViewModelChams.Arms.Transparency
+                    elseif not isArm and Settings.ViewModelChams.Weapons.Enabled then
+                        part.BrickColor = BrickColor.new(Settings.ViewModelChams.Weapons.Color)
+                        part.Material = Settings.ViewModelChams.Weapons.Material
+                        part.Transparency = Settings.ViewModelChams.Weapons.Transparency
+                    end
+                    if Settings.ViewModelChams.Textures.Enabled then
+                        for _, texture in part:GetChildren() do
+                            if texture:IsA("Texture") or texture:IsA("Decal") then
+                                if Settings.ViewModelChams.Textures.RemoveTextures then
+                                    texture:Destroy()
+                                else
+                                    texture.BrickColor = BrickColor.new(Settings.ViewModelChams.Textures.Color)
+                                    texture.Transparency = Settings.ViewModelChams.Textures.Transparency
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function UpdateLighting()
+    if Settings.Lighting.Ambient.Enabled then
+        Lighting.Ambient = Settings.Lighting.Ambient.Color
+    else
+        Lighting.Ambient = OriginalLightingProperties.Ambient
+    end
+    if Settings.Lighting.OutdoorAmbient.Enabled then
+        Lighting.OutdoorAmbient = Settings.Lighting.OutdoorAmbient.Color
+    else
+        Lighting.OutdoorAmbient = OriginalLightingProperties.OutdoorAmbient
+    end
+    if Settings.Lighting.ClockTime.Enabled then
+        Lighting.ClockTime = Settings.Lighting.ClockTime.Time
+    else
+        Lighting.ClockTime = OriginalLightingProperties.ClockTime
+    end
+end
+
+RunService.Heartbeat:Connect(function()
+    local controller = modules.WeaponControllerInterface.getActiveWeaponController()
+    local isAiming = controller and controller:getActiveWeapon() and controller:getActiveWeapon()._aiming
+    local shouldHideViewmodel = Settings.ThirdPerson.Enabled and Settings.ThirdPerson.HideViewmodel and (Settings.ThirdPerson.ShowCharacterWhileAiming or not isAiming)
+    if shouldHideViewmodel then
+        storeViewmodelProperties()
+        local gunTexFolder = game.CoreGui:FindFirstChild("guntex") or Instance.new("Folder", game.CoreGui)
+        gunTexFolder.Name = "guntex"
+        for _, model in workspace.Camera:GetChildren() do
+            if model:IsA("Model") and not model.Name:lower():find("arm") then
+                for _, part in model:GetDescendants() do
+                    if part:IsA("BasePart") or part:IsA("MeshPart") then
+                        part.Transparency = 1
+                        for _, texture in part:GetChildren() do
+                            if texture:IsA("Texture") or texture:IsA("Decal") or texture.Name == "TextureId" then
+                                texture.Parent = gunTexFolder
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    else
+        local gunTexFolder = game.CoreGui:FindFirstChild("guntex")
+        if gunTexFolder then
+            for _, texture in gunTexFolder:GetChildren() do
+                for part, props in State.ViewmodelProperties do
+                    for _, savedTexture in props.Textures do
+                        if savedTexture == texture then
+                            texture.Parent = part
+                            break
+                        end
+                    end
+                end
+            end
+            gunTexFolder:Destroy()
+        end
+        for part, props in State.ViewmodelProperties do
+            if part:IsDescendantOf(workspace) then
+                part.Transparency = props.Transparency
+            end
+        end
+        State.ViewmodelProperties = {}
+    end
+end)
+
+getgenv().updateViewModelChams = updateViewModelChams
+getgenv().UpdateLighting = UpdateLighting
+
+return {
+    updateViewModelChams = updateViewModelChams,
+    UpdateLighting = UpdateLighting
+}

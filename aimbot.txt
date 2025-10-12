@@ -1,0 +1,255 @@
+-- Aimbot and Silent Aim
+local Settings = getgenv().Settings
+local State = getgenv().State
+local Services = getgenv().Services
+local modules = getgenv().modules
+local UserInputService = Services.UserInputService
+local RunService = Services.RunService
+local TweenService = Services.TweenService
+local Camera = Services.Camera
+local Players = Services.Players
+
+local TargetMeshIds = {
+    ["rbxassetid://4049240323"] = true, -- Arms
+    ["rbxassetid://4049240209"] = true, -- Legs
+    ["rbxassetid://4049240078"] = true, -- Torso
+    ["rbxassetid://6179256256"] = true, -- Head
+}
+
+local partMeshMapping = {
+    ["Head"] = "rbxassetid://6179256256",
+    ["Torso"] = "rbxassetid://4049240078",
+    ["Arms"] = "rbxassetid://4049240323",
+    ["Legs"] = "rbxassetid://4049240209",
+    ["rbxassetid://6179256256"] = "Head",
+    ["rbxassetid://4049240078"] = "Torso",
+    ["rbxassetid://4049240323"] = "Arms",
+    ["rbxassetid://4049240209"] = "Legs"
+}
+
+local function getPlayers()
+    local entityList = {}
+    for _, team in workspace.Players:GetChildren() do
+        for _, player in team:GetChildren() do
+            if player:IsA("Model") then
+                table.insert(entityList, player)
+            end
+        end
+    end
+    return entityList
+end
+
+local function isEnemy(player)
+    local localTeam = Players.LocalPlayer.Team.Name
+    local helmet = player:FindFirstChildWhichIsA("Folder") and player:FindFirstChildWhichIsA("Folder"):FindFirstChildOfClass("MeshPart")
+    if not helmet then return false end
+    local color = helmet.BrickColor.Name
+    return (color == "Black" and localTeam == "Ghosts") or (color ~= "Black" and localTeam == "Phantoms")
+end
+
+local function getBodyPart(player, name)
+    local targetMeshId = partMeshMapping[name]
+    if not targetMeshId then return nil end
+    for _, part in player:GetChildren() do
+        if part:IsA("BasePart") then
+            local mesh = part:FindFirstChildOfClass("SpecialMesh")
+            if mesh and mesh.MeshId == targetMeshId then
+                return part
+            end
+        end
+    end
+end
+
+local function getBodyParts(player)
+    local parts = {}
+    for _, part in player:GetChildren() do
+        if part:IsA("BasePart") then
+            local mesh = part:FindFirstChildOfClass("SpecialMesh")
+            if mesh and TargetMeshIds[mesh.MeshId] then
+                table.insert(parts, part)
+            end
+        end
+    end
+    return parts
+end
+
+local function isAlly(player)
+    local helmet = player:FindFirstChildWhichIsA("Folder") and player:FindFirstChildWhichIsA("Folder"):FindFirstChildOfClass("MeshPart")
+    if not helmet then return false end
+    return helmet.BrickColor.Name == "Black" and Players.LocalPlayer.Team == Services.Teams.Phantoms or helmet.BrickColor.Name ~= "Black" and Players.LocalPlayer.Team == Services.Teams.Ghosts
+end
+
+local function getClosestPlayer(useFOV, hitPart)
+    useFOV = useFOV == nil and Settings.SilentAim.UseFOV or useFOV
+    local closestPart, shortestDist = nil, math.huge
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    
+    for _, player in getPlayers() do
+        if not player:IsDescendantOf(workspace.Ignore.DeadBody) then
+            local ally = isAlly(player)
+            if not (Settings.Chams.TeamCheck and ally) then
+                local partsToCheck
+                if hitPart == "Closest Part" then
+                    partsToCheck = getBodyParts(player)
+                else
+                    local singlePart = getBodyPart(player, hitPart)
+                    partsToCheck = singlePart and {singlePart} or {}
+                end
+                for _, part in ipairs(partsToCheck) do
+                    if part then
+                        local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
+                        if onScreen then
+                            local distToCenter = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+                            local distToCam = (part.Position - Camera.CFrame.Position).Magnitude
+                            if not (Settings.Aimbot.MaxDistance.Enabled and distToCam > Settings.Aimbot.MaxDistance.Value) then
+                                if useFOV and Settings.FOV.Enabled then
+                                    if distToCenter <= Settings.FOV.Radius then
+                                        if distToCam <= 30 then return part end
+                                        if distToCenter < shortestDist then
+                                            closestPart = part
+                                            shortestDist = distToCenter
+                                        end
+                                    end
+                                else
+                                    if distToCam <= 30 then return part end
+                                    if distToCenter < shortestDist then
+                                        closestPart = part
+                                        shortestDist = distToCenter
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return closestPart
+end
+
+local function safeMouseMoveRel(x, y)
+    pcall(mousemoverel, x, y)
+end
+
+local function preloadMouse()
+    local t = tick()
+    if t - State.MousePreload.LastTime >= State.MousePreload.Interval then
+        safeMouseMoveRel(0.01, 0.01)
+        State.MousePreload.LastTime = t
+    end
+end
+
+local function startMousePreload()
+    if State.MousePreload.Active then return end
+    State.MousePreload.Active = true
+    State.MousePreload.Connection = RunService.Heartbeat:Connect(preloadMouse)
+end
+
+local function stopMousePreload()
+    if not State.MousePreload.Active then return end
+    State.MousePreload.Active = false
+    if State.MousePreload.Connection then
+        State.MousePreload.Connection:Disconnect()
+        State.MousePreload.Connection = nil
+    end
+end
+
+local function aimAt()
+    if not Settings.Aimbot.Easing.Strength or not State.TargetPart or not State.TargetPart:IsDescendantOf(workspace.Players) then return end
+    if State.IsRightClickHeld then
+        if Settings.Aimbot.AutoTargetSwitch and not State.TargetPart then
+            State.TargetPart = getClosestPlayer(nil, Settings.Aimbot.HitPart)
+            if not State.TargetPart then State.IsRightClickHeld = false return end
+        end
+        local pos, onScreen = Camera:WorldToViewportPoint(State.TargetPart.Position)
+        if onScreen then
+            local mouse = UserInputService:GetMouseLocation()
+            local delta = Vector2.new(pos.X - mouse.X, pos.Y - mouse.Y)
+            if delta.Magnitude > 1 then
+                safeMouseMoveRel(delta.X * Settings.Aimbot.Easing.Sensitivity.Value, delta.Y * Settings.Aimbot.Easing.Sensitivity.Value)
+            end
+        end
+    end
+end
+
+local SilentAimFunctions = {}
+
+function SilentAimFunctions:SolveQuadratic(A, B, C)
+    local Discriminant = B^2 - 4*A*C
+    if Discriminant < 0 then return nil, nil end
+    local DiscRoot = math.sqrt(Discriminant)
+    return (-B - DiscRoot) / (2*A), (-B + DiscRoot) / (2*A)
+end
+
+function SilentAimFunctions:GetBallisticFlightTime(direction, gravity, projectileSpeed)
+    local Root1, Root2 = SilentAimFunctions:SolveQuadratic(gravity:Dot(gravity) / 4, gravity:Dot(direction) - projectileSpeed^2, direction:Dot(direction))
+    if Root1 and Root2 then
+        if Root1 > 0 and Root1 < Root2 then return math.sqrt(Root1) end
+        if Root2 > 0 and Root2 < Root1 then return math.sqrt(Root2) end
+    end
+    return 0
+end
+
+function SilentAimFunctions:CalculateBulletDrop(To, From, MuzzleVelocity)
+    local Time = SilentAimFunctions:GetBallisticFlightTime(From - To, -modules.PublicSettings.bulletAcceleration, MuzzleVelocity)
+    return 0.5 * -modules.PublicSettings.bulletAcceleration * Time^2
+end
+
+local function isVisible(part, check)
+    if check then
+        local hit = workspace:FindPartOnRayWithIgnoreList(Ray.new(Camera.CFrame.Position, (part.Position - Camera.CFrame.Position).Unit * 1000), {Players.LocalPlayer.Character}, false, true)
+        return hit == part
+    end
+    return true
+end
+
+local SilentAimHook
+local function initializeSilentAim()
+    if SilentAimHook then return end
+    local BulletInterface = modules.BulletInterface
+    if not BulletInterface then warn("BulletInterface not found") return end
+    local OldNewBullet = BulletInterface.newBullet
+    BulletInterface.newBullet = function(BulletData)
+        if BulletData.extra and Settings.SilentAim.Enabled and math.random(1, 100) <= Settings.SilentAim.HitChance then
+            local HitPart = getClosestPlayer(Settings.SilentAim.UseFOV, Settings.SilentAim.HitPart)
+            if HitPart and (not Settings.SilentAim.WallCheck or isVisible(HitPart, true)) then
+                local BulletSpeed = BulletData.extra.firearmObject:getWeaponStat("bulletspeed")
+                local VerticalDrop = SilentAimFunctions:CalculateBulletDrop(HitPart.Position, BulletData.position, BulletSpeed)
+                local LookVector = (HitPart.Position + VerticalDrop - BulletData.position).unit
+                for i, v in debug.getstack(2) do
+                    if typeof(v) == "Vector3" and (BulletData.velocity.Unit - v).Magnitude < 0.1 then
+                        debug.setstack(2, i, LookVector)
+                        break
+                    end
+                end
+                BulletData.velocity = LookVector * BulletSpeed
+            end
+        end
+        return OldNewBullet(BulletData)
+    end
+    SilentAimHook = OldNewBullet
+end
+
+local function cleanupSilentAim()
+    if SilentAimHook then
+        modules.BulletInterface.newBullet = SilentAimHook
+        SilentAimHook = nil
+    end
+end
+
+local function updateSensitivity(val)
+    TweenService:Create(Settings.Aimbot.Easing.Sensitivity, TweenInfo.new(0.4, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), {Value = val}):Play()
+end
+
+getgenv().getClosestPlayer = getClosestPlayer
+getgenv().initializeSilentAim = initializeSilentAim
+getgenv().cleanupSilentAim = cleanupSilentAim
+getgenv().updateSensitivity = updateSensitivity
+getgenv().isVisible = isVisible
+
+return {
+    getClosestPlayer = getClosestPlayer,
+    initializeSilentAim = initializeSilentAim,
+    cleanupSilentAim = cleanupSilentAim,
+    updateSensitivity = updateSensitivity
+}
